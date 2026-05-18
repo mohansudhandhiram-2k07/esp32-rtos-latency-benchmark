@@ -1,0 +1,4 @@
+# ESP-IDF Build and Config
+build/
+sdkconfig
+sdkconfig.old

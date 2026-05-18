@@ -1,4 +1,5 @@
-# ESP-IDF Build and Config
-build/
-sdkconfig
-sdkconfig.old
+build
+esp-idf
+sdkconfig*
+managed_components
+dependencies

@@ -3,16 +3,16 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
-#include "esp_attr.h"
+#include "esp_attr.h"         // for IRAM AND DRAM attribute
 #include "esp_rom_sys.h"
 #include "esp_err.h"
-#include "soc/gpio_struct.h" // Elite bare-metal struct access
+#include "soc/gpio_struct.h"  // for direct accsess of gpio pins of esp32
 
 // --- HARDWARE BINDINGS ---
 #define LOOPBACK_PIN GPIO_NUM_27 
-#define PIPELINE_SAMPLES 10000
+#define PIPELINE_SAMPLES 10000    // sample population of 10000
 
-DRAM_ATTR uint32_t hal_cycles[PIPELINE_SAMPLES];
+DRAM_ATTR uint32_t hal_cycles[PIPELINE_SAMPLES];    //DRAM to prevent cache misses
 DRAM_ATTR uint32_t raw_cycles[PIPELINE_SAMPLES];
 DRAM_ATTR uint32_t isr_cycles[PIPELINE_SAMPLES];
 
@@ -32,11 +32,10 @@ static void IRAM_ATTR gpio_isr_handler(void* arg) {
     isr_fired = true;          
 }
 
-// --- PHASE 1: HARDWARE PROFILING ---
+// --- HARDWARE PROFILING ---
 IRAM_ATTR void execute_polled_benchmark(void) {
     portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 
-    // Force known LOW state
     gpio_set_level(LOOPBACK_PIN, 0);
     esp_rom_delay_us(10);
 
@@ -50,10 +49,11 @@ IRAM_ATTR void execute_polled_benchmark(void) {
     }
     portEXIT_CRITICAL(&mux);
 
+    // direct write to registers and simple subraction to find latency
     portENTER_CRITICAL(&mux);
     for (uint32_t i = 0; i < PIPELINE_SAMPLES; i++) {
         uint32_t t_start = get_ccount();
-        GPIO.out_w1ts = (1 << LOOPBACK_PIN); // Struct-based write
+        GPIO.out_w1ts = (1 << LOOPBACK_PIN); 
         uint32_t t_end = get_ccount();
         raw_cycles[i] = (t_end - t_start);
         GPIO.out_w1tc = (1 << LOOPBACK_PIN); 
@@ -61,14 +61,13 @@ IRAM_ATTR void execute_polled_benchmark(void) {
     portEXIT_CRITICAL(&mux);
 }
 
-// --- PHASE 2: ISR PROFILING ---
+// --- ISR PROFILING ---
 IRAM_ATTR void execute_isr_benchmark(void) {
     uint32_t dropped_interrupts = 0;
 
     for (uint32_t i = 0; i < PIPELINE_SAMPLES; i++) {
         isr_fired = false;
         
-        // Ensure known LOW state before triggering edge
         GPIO.out_w1tc = (1 << LOOPBACK_PIN);
         esp_rom_delay_us(2); // Wait for APB sync
 
@@ -82,7 +81,7 @@ IRAM_ATTR void execute_isr_benchmark(void) {
         bool timeout_tripped = false;
         
         while(!isr_fired) { 
-            if ((get_ccount() - timeout_start) > 240000) {
+            if ((get_ccount() - timeout_start) > 240000) {        //Avoids infinite hangs if ISR dies. It wad really frustrating!
                 timeout_tripped = true;
                 break; 
             }
@@ -97,7 +96,7 @@ IRAM_ATTR void execute_isr_benchmark(void) {
         }
         
         GPIO.out_w1tc = (1 << LOOPBACK_PIN);
-        esp_rom_delay_us(5); // Drain capacitance
+        esp_rom_delay_us(5); 
     }
 
     if (dropped_interrupts > 0) {
@@ -105,7 +104,7 @@ IRAM_ATTR void execute_isr_benchmark(void) {
     }
 }
 
-// --- FPU STATISTICS ---
+// FPU STATISTICS to find variance
 void calculate_pipeline_statistics(const uint32_t* cycle_data, size_t num_samples, float* out_mean, float* out_variance) {
     uint64_t sum = 0;
     for (size_t i = 0; i < num_samples; i++) sum += cycle_data[i];
@@ -121,7 +120,7 @@ void calculate_pipeline_statistics(const uint32_t* cycle_data, size_t num_sample
 
 // --- PINNED CONTROL TASK ---
 void benchmark_task(void *pvParameters) {
-    // 1. Rigorous Hardware Setup with Return Checking
+    
     gpio_config_t io_conf = {
         .intr_type = GPIO_INTR_POSEDGE,
         .pin_bit_mask = (1ULL << LOOPBACK_PIN),
@@ -134,7 +133,7 @@ void benchmark_task(void *pvParameters) {
     ESP_ERROR_CHECK(gpio_install_isr_service(0)); 
     ESP_ERROR_CHECK(gpio_isr_handler_add(LOOPBACK_PIN, gpio_isr_handler, NULL));
 
-    printf("\nBooting Real-Time Profiler (Strict Core 1 Affinity)...\n");
+    printf("\nBooting Profiler with Strict Core 1 Affinity...\n");
 
     while(1) {
         gpio_intr_disable(LOOPBACK_PIN);
